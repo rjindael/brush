@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=dev.rjindael.Brush
-Exec=@bindir@/brush --gapplication-service
