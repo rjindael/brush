@@ -30,6 +30,8 @@ mod imp {
     pub struct BrushWindow {
         // Template widgets
         #[template_child]
+        pub header_bar: TemplateChild<adw::HeaderBar>,
+        #[template_child]
         pub label: TemplateChild<gtk::Label>,
     }
 
@@ -57,7 +59,8 @@ mod imp {
 
 glib::wrapper! {
     pub struct BrushWindow(ObjectSubclass<imp::BrushWindow>)
-        @extends gtk::Widget, gtk::Window, gtk::ApplicationWindow, adw::ApplicationWindow,        @implements gio::ActionGroup, gio::ActionMap;
+        @extends gtk::Widget, gtk::Window, gtk::ApplicationWindow, adw::ApplicationWindow,
+        @implements gio::ActionGroup, gio::ActionMap;
 }
 
 impl BrushWindow {
