@@ -1,0 +1,6 @@
+# List of source files containing translatable strings.
+# Please keep this file sorted alphabetically.
+data/dev.rjindael.Brush.desktop.in
+data/dev.rjindael.Brush.metainfo.xml.in
+data/dev.rjindael.Brush.gschema.xml
+src/window.ui

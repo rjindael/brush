@@ -1,6 +1,8 @@
-# Brush
+# brush
 
-adwaita mspaint
+Adwaita MS Paint
+
+Developed as a broader inquest into using [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/), adhering to the [GNOME HIG](https://developer.gnome.org/hig/), in a Rust application.
 
 ## Install
 
@@ -18,4 +20,4 @@ That's it (for now...)
 
 ## License
 
-Brush is licensed under the [MIT license](https://github.com/rjindael/shambhala/blob/trunk/LICENSE.md). A copy of it has been included with Brush.
+Brush is licensed under the [GPL v3.0 license](https://github.com/rjindael/shambhala/blob/trunk/COPYING). A copy of it has been included with Brush.

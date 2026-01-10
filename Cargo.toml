@@ -1,12 +1,13 @@
 [package]
 name = "brush"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
-[dependencies.gtk]
-package = "gtk4"
-version = "0.10.3"
+[dependencies]
+gettext-rs = { version = "0.7", features = ["gettext-system"] }
+gtk = { version = "0.9", package = "gtk4", features = ["gnome_47"] }
 
 [dependencies.adw]
 package = "libadwaita"
-version = "0.8.1"
+version = "0.7"
+features = ["v1_6"]
