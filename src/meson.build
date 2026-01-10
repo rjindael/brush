@@ -1,11 +1,21 @@
 pkgdatadir = get_option('prefix') / get_option('datadir') / meson.project_name()
 gnome = import('gnome')
 
+blueprints = custom_target('blueprints',
+  input: files(
+    'shortcuts-dialog.blp',
+    'window.blp',
+  ),
+  output: '.',
+  command: [find_program('blueprint-compiler'), 'batch-compile', '@OUTPUT@', '@CURRENT_SOURCE_DIR@', '@INPUT@'],
+)
+
 gnome.compile_resources('brush',
   'brush.gresource.xml',
   gresource_bundle: true,
   install: true,
   install_dir: pkgdatadir,
+  dependencies: blueprints,
 )
 
 conf = configuration_data()
@@ -15,9 +25,9 @@ conf.set_quoted('LOCALEDIR', get_option('prefix') / get_option('localedir'))
 conf.set_quoted('PKGDATADIR', pkgdatadir)
 
 configure_file(
-    input: 'config.rs.in',
-    output: 'config.rs',
-    configuration: conf
+  input: 'config.rs.in',
+  output: 'config.rs',
+  configuration: conf
 )
 
 # Copy the config.rs output to the source directory.

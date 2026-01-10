@@ -5,38 +5,39 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Brush</name>
-  <summary>Keep the summary shorter, between 10 and 35 characters</summary>
+  <summary>Adwaita MS Paint</summary>
   <description>
     <p>No description</p>
   </description>
 
-  <developer id="tld.vendor">
-    <name>Developer name</name>
+  <developer id="dev.rjindael">
+    <name>rjindael</name>
+    <url>https://rjindael.xyz/</url>
   </developer>
 
-  <!-- Required: Should be a link to the upstream homepage for the component -->
-  <url type="homepage">https://example.org/</url>
-  <!-- Recommended: It is highly recommended for open-source projects to display the source code repository -->
-  <url type="vcs-browser">https://example.org/repository</url>
-  <!-- Should point to the software's bug tracking system, for users to report new bugs -->
-  <url type="bugtracker">https://example.org/issues</url>
-  <!-- Should link a FAQ page for this software, to answer some of the most-asked questions in detail -->
-  <!-- URLs of this type should point to a webpage where users can submit or modify translations of the upstream project -->
-  <url type="translate">https://example.org/translate</url>
-  <url type="faq">https://example.org/faq</url>
-  <!-- Should provide a web link to an online user's reference, a software manual or help page -->
-  <url type="help">https://example.org/help</url>
-  <!-- URLs of this type should point to a webpage showing information on how to donate to the described software project -->
-  <url type="donation">https://example.org/donate</url>
-  <!-- This could for example be an HTTPS URL to an online form or a page describing how to contact the developer -->
-  <url type="contact">https://example.org/contact</url>
-  <!-- URLs of this type should point to a webpage showing information on how to contribute to the described software project -->
-  <url type="contribute">https://example.org/contribute</url>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <categories>
+    <category>Graphics</category>
+    <category>2DGraphics</category>
+    <category>RasterGraphics</category>
+  </categories>
+
+  <url type="homepage">https://brush.rjindael.xyz/</url>
+  <url type="vcs-browser">https://github.com/rjindael/brush</url>
+  <url type="bugtracker">https://github.com/rjindael/brush/issues</url>
+  <url type="help">https://github.com/rjindael/brush/wiki</url>
+  <url type="donation">https://cash.app/$rjindael</url>
+  <url type="contact">https://rjindael.xyz</url>
+  <url type="contribute">https://github.com/rjindael/brush</url>
 
   <translation type="gettext">brush</translation>
-  <!-- All graphical applications having a desktop file must have this tag in the MetaInfo.
-     If this is present, appstreamcli compose will pull icons, keywords and categories from the desktop file. -->
   <launchable type="desktop-id">dev.rjindael.Brush.desktop</launchable>
+
   <!-- Use the OARS website (https://hughsie.github.io/oars/generate.html) to generate these and make sure to use oars-1.1 -->
   <content_rating type="oars-1.1" />
 
@@ -58,8 +59,8 @@
   </screenshots>
 
   <releases>
-    <release version="1.0.1" date="2024-01-18">
-      <url type="details">https://example.org/changelog.html#version_1.0.1</url>
+    <release version="0.0.1" date="2026-01-18">
+      <url type="details">https://github.com/rjindael/brush/releases/tag/v0.0.1</url>
       <description translate="no">
         <p>Release description</p>
         <ul>

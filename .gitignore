@@ -23,3 +23,8 @@ target
 # Added by cargo
 
 /target
+
+# Project-specific
+/subprojects/blueprint-compiler
+/src/config.rs
+build/

@@ -2,21 +2,21 @@
 
 Adwaita MS Paint
 
-Developed as a broader inquest into using [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/), adhering to the [GNOME HIG](https://developer.gnome.org/hig/), in a Rust application.
+Developed as a broader inquest into using [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/), adhering to the [GNOME HIG](https://developer.gnome.org/hig/), as a modern GNOME Rust application.
 
-## Install
+## Build
 
-### Dependencies
+Rust, GTK4, and libadwaita are required.
 
 - Fedora: `sudo dnf install gtk4-devel libadwaita-devel rust cargo`
 
-### Compile & run
+This project is easy to build using [GNOME Builder](https://apps.gnome.org/Builder/), Otherwise, you can setup & run Brush with the following:
 
 ```bash
-cargo run
+meson setup target -Dbuildtype=debug --prefix="$HOME/.local" # Setup
+ninja install -C target # Build
+cargo run # Run
 ```
-
-That's it (for now...)
 
 ## License
 
