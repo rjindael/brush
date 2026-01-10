@@ -25,6 +25,5 @@ target
 /target
 
 # Project-specific
-/subprojects/blueprint-compiler
-/src/config.rs
+src/config.rs
 build/
