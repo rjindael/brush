@@ -4,4 +4,15 @@
     <file preprocess="xml-stripblanks">window.ui</file>
     <file preprocess="xml-stripblanks">shortcuts-dialog.ui</file>
   </gresource>
+  <gresource prefix="/dev/rjindael/Brush/icons">
+    <file alias="scalable/actions/paintbrush-symbolic.svg">icons/scalable/actions/paintbrush-symbolic.svg</file>
+    <file alias="scalable/actions/pencil-symbolic.svg">icons/scalable/actions/pencil-symbolic.svg</file>
+    <file alias="scalable/actions/eraser-symbolic.svg">icons/scalable/actions/eraser-symbolic.svg</file>
+    <file alias="scalable/actions/fill-tool-symbolic.svg">icons/scalable/actions/fill-tool-symbolic.svg</file>
+    <file alias="scalable/actions/color-picker-symbolic.svg">icons/scalable/actions/color-picker-symbolic.svg</file>
+    <file alias="scalable/actions/cage-symbolic.svg">icons/scalable/actions/cage-symbolic.svg</file>
+    <file alias="scalable/actions/magic-wand-symbolic.svg">icons/scalable/actions/magic-wand-symbolic.svg</file>
+    <file alias="scalable/actions/select-symbolic.svg">icons/scalable/actions/select-symbolic.svg</file>
+    <file alias="scalable/actions/blur-symbolic.svg">icons/scalable/actions/blur-symbolic.svg</file>
+  </gresource>
 </gresources>

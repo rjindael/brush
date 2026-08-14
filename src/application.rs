@@ -49,6 +49,14 @@ mod imp {
     }
 
     impl ApplicationImpl for BrushApplication {
+        // Registers the app's own bundled icons
+        fn startup(&self) {
+            self.parent_startup();
+            if let Some(display) = gtk::gdk::Display::default() {
+                gtk::IconTheme::for_display(&display).add_resource_path("/dev/rjindael/Brush/icons");
+            }
+        }
+
         fn activate(&self) {
             let application = self.obj();
             // Get the current window or create one if necessary
