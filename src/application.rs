@@ -44,15 +44,11 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
             obj.setup_gactions();
-            obj.set_accels_for_action("app.quit", &["<control>q"]);
+            crate::keybindings::apply(&*obj);
         }
     }
 
     impl ApplicationImpl for BrushApplication {
-        // We connect to the activate callback to create a window when the application
-        // has been launched. Additionally, this callback notifies us when the user
-        // tries to launch a "second instance" of the application. When they try
-        // to do that, we'll just present any existing window.
         fn activate(&self) {
             let application = self.obj();
             // Get the current window or create one if necessary
@@ -92,22 +88,78 @@ impl BrushApplication {
         let about_action = gio::ActionEntry::builder("about")
             .activate(move |app: &Self, _, _| app.show_about())
             .build();
-        self.add_action_entries([quit_action, about_action]);
+        let preferences_action = gio::ActionEntry::builder("preferences")
+            .activate(move |app: &Self, _, _| app.show_preferences())
+            .build();
+        let shortcuts_action = gio::ActionEntry::builder("shortcuts")
+            .activate(move |app: &Self, _, _| app.show_shortcuts())
+            .build();
+        self.add_action_entries([
+            quit_action,
+            about_action,
+            preferences_action,
+            shortcuts_action,
+        ]);
     }
 
     fn show_about(&self) {
         let window = self.active_window().unwrap();
         let about = adw::AboutDialog::builder()
-            .application_name("brush")
+            .application_name("Brush")
             .application_icon("dev.rjindael.Brush")
             .developer_name("rjindael")
             .version(VERSION)
-            .developers(vec!["rjindael"])
+            .comments(gettext(
+                "A native GNOME image editor inspired by Paint.NET, built with GTK4 and Libadwaita",
+            ))
+            .website("https://brush.rjindael.xyz/")
+            .issue_url("https://github.com/rjindael/brush/issues")
+            .support_url("https://github.com/rjindael/brush/wiki")
+            .developers(vec!["rjindael https://rjindael.xyz/"])
             // Translators: Replace "translator-credits" with your name/username, and optionally an email or URL.
             .translator_credits(&gettext("translator-credits"))
             .copyright("© 2026 rjindael")
+            .license_type(gtk::License::Gpl30)
             .build();
 
+        about.add_acknowledgement_section(
+            Some(&gettext("Inspired By")),
+            &["Paint.NET (Rick Brewster & contributors)", "Pinta (the Pinta team)"],
+        );
+
         about.present(Some(&window));
+    }
+
+    fn show_preferences(&self) {
+        let window = self.active_window();
+
+        let group = adw::PreferencesGroup::builder()
+            .title(gettext("Canvas"))
+            .description(gettext("Defaults used when creating a new document"))
+            .build();
+
+        let page = adw::PreferencesPage::builder()
+            .title(gettext("General"))
+            .icon_name("preferences-system-symbolic")
+            .build();
+        page.add(&group);
+
+        let dialog = adw::PreferencesDialog::builder()
+            .title(gettext("Preferences"))
+            .build();
+        dialog.add(&page);
+
+        dialog.present(window.as_ref());
+    }
+
+    fn show_shortcuts(&self) {
+        let window = self.active_window();
+
+        let builder = gtk::Builder::from_resource("/dev/rjindael/Brush/shortcuts-dialog.ui");
+        let dialog: adw::ShortcutsDialog = builder
+            .object("shortcuts_dialog")
+            .expect("shortcuts_dialog object missing from shortcuts-dialog.ui");
+
+        dialog.present(window.as_ref());
     }
 }

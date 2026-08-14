@@ -19,7 +19,15 @@
  */
 
 mod application;
+mod canvas;
 mod config;
+mod editor_state;
+mod history;
+mod hud;
+mod keybindings;
+mod model;
+mod ruler;
+mod tools;
 mod window;
 
 use self::application::BrushApplication;
@@ -30,6 +38,24 @@ use gettextrs::{bind_textdomain_codeset, bindtextdomain, textdomain};
 use gtk::{gio, glib};
 use gtk::prelude::*;
 
+/// Resolves the gresource bundle to load. Release/Flatpak builds always use
+/// the installed `PKGDATADIR` path (resources are only ever installed
+/// there). Debug builds additionally try, in order:
+/// - a `BRUSH_RESOURCE_PATH` env var override
+/// - the Meson build tree's `builddir/src/brush.gresource` relative to the current directory
+fn resource_path() -> String {
+    if cfg!(debug_assertions) {
+        if let Ok(path) = std::env::var("BRUSH_RESOURCE_PATH") {
+            return path;
+        }
+        let build_tree_path = std::path::Path::new("builddir/src/brush.gresource");
+        if build_tree_path.exists() {
+            return build_tree_path.to_string_lossy().into_owned();
+        }
+    }
+    PKGDATADIR.to_owned() + "/brush.gresource"
+}
+
 fn main() -> glib::ExitCode {
     // Set up gettext translations
     bindtextdomain(GETTEXT_PACKAGE, LOCALEDIR).expect("Unable to bind the text domain");
@@ -38,8 +64,7 @@ fn main() -> glib::ExitCode {
     textdomain(GETTEXT_PACKAGE).expect("Unable to switch to the text domain");
 
     // Load resources
-    let resources = gio::Resource::load(PKGDATADIR.to_owned() + "/brush.gresource")
-        .expect("Could not load resources");
+    let resources = gio::Resource::load(resource_path()).expect("Could not load resources");
     gio::resources_register(&resources);
 
     // Create a new GtkApplication. The application manages our main loop,

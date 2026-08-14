@@ -1,8 +1,10 @@
 # brush
 
-Adwaita MS Paint
+A native GNOME image editor inspired by Paint.NET, built with GTK4 and Libadwaita
 
 Developed as a broader inquest into using [libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/), adhering to the [GNOME HIG](https://developer.gnome.org/hig/), as a modern GNOME Rust application.
+
+Inspired by [Pinta](https://github.com/PintaProject/Pinta) and [paint.net](https://paint.net/).
 
 ## Build
 

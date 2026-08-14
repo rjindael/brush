@@ -27,3 +27,4 @@ target
 # Project-specific
 src/config.rs
 build/
+extensions/

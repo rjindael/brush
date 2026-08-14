@@ -5,9 +5,12 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Brush</name>
-  <summary>Adwaita MS Paint</summary>
+  <summary>GNOME image editor</summary>
   <description>
-    <p>No description</p>
+    <p>
+      Brush is a native GNOME image editor inspired by Paint.NET, built with
+      GTK4 and Libadwaita to feel at home on the Linux desktop.
+    </p>
   </description>
 
   <developer id="dev.rjindael">
@@ -43,8 +46,8 @@
 
   <!-- Applications should set a brand color in both light and dark variants like so -->
   <branding>
-    <color type="primary" scheme_preference="light">#ff00ff</color>
-    <color type="primary" scheme_preference="dark">#993d3d</color>
+    <color type="primary" scheme_preference="light">#62a0ea</color>
+    <color type="primary" scheme_preference="dark">#1c71d8</color>
   </branding>
 
   <screenshots>

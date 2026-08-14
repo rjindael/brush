@@ -18,17 +18,400 @@ template $BrushWindow : Adw.ApplicationWindow {
       }
     }
 
-    content: Label label {
-      label: _("Hello, there!!!!");
+    [top]
+    Box tool_options_bar {
+      orientation: horizontal;
+      spacing: 8;
+      margin-top: 4;
+      margin-bottom: 4;
+      margin-start: 8;
+      margin-end: 8;
 
-      styles [
-        "title-1"
-      ]
+      Label {
+        label: _("Brush Size");
+        styles ["dim-label", "caption"]
+      }
+
+      Scale brush_size_scale {
+        hexpand: false;
+        width-request: 140;
+        round-digits: 0;
+        adjustment: Adjustment brush_size_adjustment {
+          lower: 1;
+          upper: 100;
+          step-increment: 1;
+          page-increment: 5;
+          value: 12;
+        };
+      }
+
+      Label brush_size_label {
+        label: _("12px");
+        width-chars: 5;
+        styles ["dim-label", "caption"]
+      }
+
+      Separator {
+        orientation: vertical;
+        margin-start: 4;
+        margin-end: 4;
+      }
+
+      ToggleButton antialiasing_toggle {
+        icon-name: "blur-symbolic";
+        tooltip-text: _("Anti-aliasing");
+        active: true;
+      }
+
+      Separator magic_wand_separator {
+        orientation: vertical;
+        margin-start: 4;
+        margin-end: 4;
+        visible: false;
+      }
+
+      Box magic_wand_options {
+        orientation: horizontal;
+        spacing: 8;
+        visible: false;
+
+        Label {
+          label: _("Threshold");
+          styles ["dim-label", "caption"]
+        }
+
+        Scale magic_wand_threshold_scale {
+          hexpand: false;
+          width-request: 140;
+          round-digits: 0;
+          adjustment: Adjustment magic_wand_threshold_adjustment {
+            lower: 0;
+            upper: 255;
+            step-increment: 1;
+            page-increment: 10;
+            value: 32;
+          };
+        }
+
+        Label magic_wand_threshold_label {
+          label: _("32");
+          width-chars: 4;
+          styles ["dim-label", "caption"]
+        }
+      }
+
+      Separator move_separator {
+        orientation: vertical;
+        margin-start: 4;
+        margin-end: 4;
+        visible: false;
+      }
+
+      Box move_options {
+        orientation: horizontal;
+        spacing: 8;
+        visible: false;
+
+        Label {
+          label: _("Resize Quality");
+          styles ["dim-label", "caption"]
+        }
+
+        DropDown resize_filter_dropdown {
+          model: StringList {
+            strings [_("Nearest"), _("Bilinear"), _("Best")]
+          };
+          selected: 1;
+        }
+      }
+
+      Box {
+        hexpand: true;
+      }
+    }
+
+    content: Adw.OverlaySplitView tools_split_view {
+      sidebar-width-fraction: 0.05;
+      min-sidebar-width: 44;
+      max-sidebar-width: 48;
+
+      sidebar: ScrolledWindow {
+        hscrollbar-policy: never;
+
+        child: Box tools_palette {
+          orientation: vertical;
+          spacing: 1;
+          margin-top: 4;
+          margin-bottom: 4;
+          margin-start: 2;
+          margin-end: 2;
+        };
+      };
+
+      content: Adw.OverlaySplitView layers_split_view {
+        sidebar-position: end;
+        sidebar-width-fraction: 0.22;
+        min-sidebar-width: 180;
+        max-sidebar-width: 360;
+
+        content: Box {
+          orientation: vertical;
+
+          Grid canvas_grid {
+            Box {
+              width-request: 24;
+              height-request: 24;
+
+              layout {
+                column: 0;
+                row: 0;
+              }
+            }
+
+            $BrushRulerView h_ruler {
+              vertical: false;
+              height-request: 24;
+              hexpand: true;
+
+              layout {
+                column: 1;
+                row: 0;
+              }
+            }
+
+            $BrushRulerView v_ruler {
+              vertical: true;
+              width-request: 24;
+              vexpand: true;
+
+              layout {
+                column: 0;
+                row: 1;
+              }
+            }
+
+            ScrolledWindow canvas_scroller {
+              hexpand: true;
+              vexpand: true;
+
+              child: $BrushCanvasView canvas_view {};
+
+              layout {
+                column: 1;
+                row: 1;
+              }
+            }
+          }
+
+          Separator {
+            orientation: horizontal;
+          }
+
+          Box color_bar {
+            orientation: horizontal;
+          }
+
+          Box status_bar {
+            orientation: horizontal;
+            spacing: 12;
+            margin-top: 4;
+            margin-bottom: 4;
+            margin-start: 8;
+            margin-end: 8;
+
+            Label cursor_position_label {
+              label: _("—, —");
+              styles ["dim-label", "caption"]
+            }
+
+            Box {
+              hexpand: true;
+            }
+
+            Label zoom_label {
+              label: _("100%");
+              styles ["dim-label", "caption"]
+            }
+          }
+        };
+
+        sidebar: ScrolledWindow {
+          child: Box right_panel {
+            orientation: vertical;
+            spacing: 6;
+            margin-top: 6;
+            margin-bottom: 6;
+            margin-start: 6;
+            margin-end: 6;
+
+            Label {
+              label: _("Layers");
+              styles ["dim-label", "caption-heading"]
+            }
+
+            ListBox layers_list {
+              selection-mode: single;
+
+              styles ["boxed-list"]
+            }
+
+            Box {
+              orientation: horizontal;
+              spacing: 3;
+              halign: start;
+
+              Button layer_add_button {
+                icon-name: "list-add-symbolic";
+                tooltip-text: _("Add Layer");
+                styles ["flat"]
+              }
+
+              Button layer_remove_button {
+                icon-name: "list-remove-symbolic";
+                tooltip-text: _("Delete Layer");
+                styles ["flat"]
+              }
+
+              Button layer_duplicate_button {
+                icon-name: "edit-copy-symbolic";
+                tooltip-text: _("Duplicate Layer");
+                styles ["flat"]
+              }
+
+              Button layer_up_button {
+                icon-name: "go-up-symbolic";
+                tooltip-text: _("Move Layer Up");
+                styles ["flat"]
+              }
+
+              Button layer_down_button {
+                icon-name: "go-down-symbolic";
+                tooltip-text: _("Move Layer Down");
+                styles ["flat"]
+              }
+            }
+
+            Separator {
+              margin-top: 6;
+              margin-bottom: 6;
+            }
+
+            Label {
+              label: _("History");
+              styles ["dim-label", "caption-heading"]
+            }
+
+            ListBox history_list {
+              selection-mode: single;
+
+              styles ["boxed-list"]
+            }
+
+            Box {
+              hexpand: true;
+              vexpand: true;
+            }
+
+            Box {
+              orientation: horizontal;
+              spacing: 3;
+              halign: start;
+
+              Button {
+                icon-name: "edit-undo-symbolic";
+                tooltip-text: _("Undo");
+                action-name: "win.undo";
+                styles ["flat"]
+              }
+
+              Button {
+                icon-name: "edit-redo-symbolic";
+                tooltip-text: _("Redo");
+                action-name: "win.redo";
+                styles ["flat"]
+              }
+            }
+          };
+        };
+      };
     };
   };
 }
 
 menu primary_menu {
+  section {
+    item {
+      label: _("_New");
+      action: "win.new-document";
+    }
+
+    item {
+      label: _("_Open…");
+      action: "win.open";
+    }
+
+    item {
+      label: _("_Save");
+      action: "win.save";
+    }
+
+    item {
+      label: _("Save _As…");
+      action: "win.save-as";
+    }
+  }
+
+  section {
+    item {
+      label: _("Show _Grid");
+      action: "win.show-grid";
+    }
+
+    item {
+      label: _("Show Tools Panel");
+      action: "win.toggle-tools-panel";
+    }
+
+    item {
+      label: _("Show Side Panel");
+      action: "win.toggle-side-panel";
+    }
+  }
+
+  section {
+    item {
+      label: _("Cu_t");
+      action: "win.cut";
+    }
+
+    item {
+      label: _("_Copy");
+      action: "win.copy";
+    }
+
+    item {
+      label: _("_Paste");
+      action: "win.paste";
+    }
+
+    item {
+      label: _("_Delete");
+      action: "win.delete-selection";
+    }
+  }
+
+  section {
+    item {
+      label: _("Select _All");
+      action: "win.select-all";
+    }
+
+    item {
+      label: _("_Deselect");
+      action: "win.deselect";
+    }
+  }
+
   section {
     item {
       label: _("_Preferences");
