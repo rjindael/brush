@@ -18,13 +18,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
+use adw::prelude::*;
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
-use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::canvas::BrushCanvasView;
@@ -53,14 +53,28 @@ fn history_icon_for_label(label: &str) -> &'static str {
     }
 }
 
-fn layer_thumbnail_texture(layer: &Layer, size: i32) -> gdk::Texture {
-    let thumb = cairo::ImageSurface::create(cairo::Format::ARgb32, size, size).expect("create thumbnail surface");
+/// Renders a thumbnail sized to the layer's own aspect ratio (scaled to fit
+/// within `max_size` on its longer side), not a fixed square - a square
+/// thumbnail for a non-square layer used to letterbox/pillarbox with the
+/// checkerboard transparency pattern showing through the padding, which
+/// reads as "this layer has a transparent border" even though it doesn't;
+/// sizing the surface itself to the scaled layer dimensions means every
+/// checkerboard pixel shown is real transparency. Returns the texture plus
+/// its actual (width, height) so the caller can size the `Picture` widget
+/// to match instead of forcing it square too.
+fn layer_thumbnail_texture(layer: &Layer, max_size: i32) -> (gdk::Texture, i32, i32) {
+    let (lw, lh) = (layer.width().max(1) as f64, layer.height().max(1) as f64);
+    let scale = (max_size as f64 / lw).min(max_size as f64 / lh);
+    let (tw, th) = ((lw * scale).round().max(1.0) as i32, (lh * scale).round().max(1.0) as i32);
+
+    let thumb = cairo::ImageSurface::create(cairo::Format::ARgb32, tw, th).expect("create thumbnail surface");
     let cr = cairo::Context::new(&thumb).expect("create cairo context");
 
     const TILE: f64 = 6.0;
-    let tiles = (size as f64 / TILE).ceil() as i32 + 1;
-    for row in 0..tiles {
-        for col in 0..tiles {
+    let cols = (tw as f64 / TILE).ceil() as i32 + 1;
+    let rows = (th as f64 / TILE).ceil() as i32 + 1;
+    for row in 0..rows {
+        for col in 0..cols {
             if (row + col) % 2 == 0 {
                 cr.set_source_rgb(0.85, 0.85, 0.85);
             } else {
@@ -71,10 +85,7 @@ fn layer_thumbnail_texture(layer: &Layer, size: i32) -> gdk::Texture {
         }
     }
 
-    let (lw, lh) = (layer.width().max(1) as f64, layer.height().max(1) as f64);
-    let scale = (size as f64 / lw).min(size as f64 / lh);
     cr.save().ok();
-    cr.translate((size as f64 - lw * scale) / 2.0, (size as f64 - lh * scale) / 2.0);
     cr.scale(scale, scale);
     let pattern = cairo::SurfacePattern::create(&layer.surface);
     pattern.set_filter(cairo::Filter::Good);
@@ -84,7 +95,30 @@ fn layer_thumbnail_texture(layer: &Layer, size: i32) -> gdk::Texture {
     }
     cr.restore().ok();
 
-    crate::tools::to_texture(&thumb)
+    (crate::tools::to_texture(&thumb), tw, th)
+}
+
+/// Imports any `gdk_pixbuf`-decodable image (not just PNG) as a new
+/// document's single flattened background layer - used by `open_document`
+/// for anything that isn't a `.brush` project. Deliberately leaves
+/// `file_path` unset: "Save" now means "save the `.brush` project", and an
+/// imported flat image has no project file yet to save back over.
+fn load_flattened_image(path: &Path) -> std::io::Result<Document> {
+    let pixbuf =
+        gtk::gdk_pixbuf::Pixbuf::from_file(path).map_err(|e| std::io::Error::other(e.to_string()))?;
+    // Round-trips through PNG bytes rather than hand-rolling
+    // straight-alpha-RGBA -> premultiplied-BGRA conversion: reuses cairo's
+    // own (already-used-elsewhere, well-tested) PNG decoder instead of new
+    // pixel-format math.
+    let png_bytes = pixbuf
+        .save_to_bufferv("png", &[])
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let surface = cairo::ImageSurface::create_from_png(&mut std::io::Cursor::new(png_bytes))
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let width = surface.width();
+    let height = surface.height();
+    let layer = Layer::from_surface(gettext("Background"), surface);
+    Ok(Document::from_layers(width, height, vec![layer]))
 }
 
 fn compose_temp_onto_base(base: &cairo::ImageSurface, temp: &Layer) -> cairo::ImageSurface {
@@ -99,6 +133,37 @@ fn compose_temp_onto_base(base: &cairo::ImageSurface, temp: &Layer) -> cairo::Im
         cr.paint_with_alpha(temp.opacity).ok();
     }
     composed
+}
+
+/// Maps a `Gtk.FontDialogButton`'s chosen `Pango.FontDescription` onto
+/// cairo's toy font API (family name, size in doc pixels, slant, weight) -
+/// a coarse mapping (cairo's toy API only has two weights and two slants,
+/// vs. Pango's much finer-grained scale) but good enough for a first pass
+/// at the Text tool. Falls back to a plain sans-serif default if no font
+/// has been picked yet.
+fn describe_font(desc: Option<&gtk::pango::FontDescription>) -> (String, f64, cairo::FontSlant, cairo::FontWeight) {
+    let Some(desc) = desc else {
+        return ("sans-serif".to_string(), 24.0, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+    };
+    let family = desc.family().map(|f| f.to_string()).unwrap_or_else(|| "sans-serif".to_string());
+    let size = if desc.size() > 0 {
+        desc.size() as f64 / gtk::pango::SCALE as f64
+    } else {
+        24.0
+    };
+    let slant = match desc.style() {
+        gtk::pango::Style::Italic | gtk::pango::Style::Oblique => cairo::FontSlant::Italic,
+        _ => cairo::FontSlant::Normal,
+    };
+    let weight = match desc.weight() {
+        gtk::pango::Weight::Semibold
+        | gtk::pango::Weight::Bold
+        | gtk::pango::Weight::Ultrabold
+        | gtk::pango::Weight::Heavy
+        | gtk::pango::Weight::Ultraheavy => cairo::FontWeight::Bold,
+        _ => cairo::FontWeight::Normal,
+    };
+    (family, size, slant, weight)
 }
 
 fn history_row(icon_name: &str, label: &str) -> gtk::Box {
@@ -123,6 +188,8 @@ mod imp {
         // Template widgets
         #[template_child]
         pub header_bar: TemplateChild<adw::HeaderBar>,
+        #[template_child]
+        pub toast_overlay: TemplateChild<adw::ToastOverlay>,
         #[template_child]
         pub canvas_scroller: TemplateChild<gtk::ScrolledWindow>,
         #[template_child]
@@ -160,6 +227,8 @@ mod imp {
         #[template_child]
         pub zoom_label: TemplateChild<gtk::Label>,
         #[template_child]
+        pub brush_options: TemplateChild<gtk::Box>,
+        #[template_child]
         pub brush_size_scale: TemplateChild<gtk::Scale>,
         #[template_child]
         pub brush_size_label: TemplateChild<gtk::Label>,
@@ -179,6 +248,12 @@ mod imp {
         pub move_options: TemplateChild<gtk::Box>,
         #[template_child]
         pub resize_filter_dropdown: TemplateChild<gtk::DropDown>,
+        #[template_child]
+        pub text_separator: TemplateChild<gtk::Separator>,
+        #[template_child]
+        pub text_options: TemplateChild<gtk::Box>,
+        #[template_child]
+        pub text_font_button: TemplateChild<gtk::FontDialogButton>,
 
         pub document: RefCell<Option<Rc<RefCell<Document>>>>,
         pub editor_state: RefCell<Option<EditorState>>,
@@ -189,12 +264,30 @@ mod imp {
         /// A paste still floating on its own temporary layer, not yet
         /// merged down - see `paste_surface_at`'s docs.
         pub pending_paste: RefCell<Option<PendingPaste>>,
+        /// A Text-tool edit in progress: the raw typed string plus where it
+        /// anchors in document space - see `begin_text_editing`'s docs.
+        pub pending_text: RefCell<Option<PendingText>>,
+        /// Set while an unsaved-changes prompt's "Save" response is waiting
+        /// on `save_document` to actually finish (which may involve an
+        /// async file-save dialog) - checked by `after_save_attempt` to
+        /// decide whether to finally close the window. See
+        /// `prompt_save_before_close`'s docs.
+        pub pending_close: Cell<bool>,
     }
 
     pub struct PendingPaste {
         pub base_layer_index: usize,
         pub temp_layer_index: usize,
         pub base_before: cairo::ImageSurface,
+        /// The history-panel label used when this floating layer commits -
+        /// "Paste" or "Text", both of which share this same
+        /// floating-temp-layer-until-you-let-go mechanism.
+        pub label: &'static str,
+    }
+
+    pub struct PendingText {
+        pub doc_pos: crate::model::DocPoint,
+        pub buffer: String,
     }
 
     #[glib::object_subclass]
@@ -287,7 +380,21 @@ mod imp {
                     this.refresh_history_panel();
                     this.refresh_layers_panel();
 
-                    if this.pending_paste.borrow().is_some() {
+                    // Only the Move tool's "click away to let go of a
+                    // floating paste" flow should auto-commit here - a
+                    // Text-tool click also leaves `doc.selection` at
+                    // `None` (Text never sets one), and without this
+                    // tool check this branch used to fire right after the
+                    // very click that opened a text edit, committing (and
+                    // discarding) the empty temp layer before any typing
+                    // happened.
+                    let is_move = this
+                        .editor_state
+                        .borrow()
+                        .as_ref()
+                        .map(|s| s.active_tool() == crate::tools::ToolKind::Move.action_target())
+                        .unwrap_or(false);
+                    if is_move && this.pending_paste.borrow().is_some() {
                         let deselected = this
                             .document
                             .borrow()
@@ -307,6 +414,33 @@ mod imp {
                     window.imp().switch_to_move_tool();
                 });
             }
+            {
+                let weak = obj.downgrade();
+                self.canvas_view.set_on_text_requested(move |doc_pos| {
+                    let Some(window) = weak.upgrade() else { return };
+                    window.imp().begin_text_editing(doc_pos);
+                });
+            }
+            {
+                let weak = obj.downgrade();
+                let key_controller = gtk::EventControllerKey::new();
+                key_controller.connect_key_pressed(move |_, keyval, _keycode, modifiers| {
+                    let Some(window) = weak.upgrade() else {
+                        return glib::Propagation::Proceed;
+                    };
+                    window.imp().handle_text_key(keyval, modifiers)
+                });
+                self.canvas_view.add_controller(key_controller);
+            }
+            {
+                let weak = obj.downgrade();
+                let focus_controller = gtk::EventControllerFocus::new();
+                focus_controller.connect_leave(move |_| {
+                    let Some(window) = weak.upgrade() else { return };
+                    window.imp().finish_text_editing();
+                });
+                self.canvas_view.add_controller(focus_controller);
+            }
             self.refresh_history_panel();
             self.refresh_layers_panel();
         }
@@ -316,13 +450,22 @@ mod imp {
 
     impl WindowImpl for BrushWindow {
         fn close_request(&self) -> glib::Propagation {
-            if let Some(settings) = self.settings.get() {
-                let obj = self.obj();
-                let (width, height) = obj.default_size();
-                let _ = settings.set_int("window-width", width);
-                let _ = settings.set_int("window-height", height);
-                let _ = settings.set_boolean("is-maximized", obj.is_maximized());
+            let modified = self
+                .document
+                .borrow()
+                .as_ref()
+                .map(|d| d.borrow().modified)
+                .unwrap_or(false);
+            // `pending_close` means we're already mid-flow from the prompt
+            // below (its "Save" response calls `save_document` then
+            // re-closes via `destroy()`, which doesn't re-fire
+            // `close-request` - see `after_save_attempt`) - only prompt on
+            // a genuine first close attempt.
+            if modified && !self.pending_close.get() {
+                self.prompt_save_before_close();
+                return glib::Propagation::Stop;
             }
+            self.save_window_geometry();
             self.parent_close_request()
         }
     }
@@ -346,6 +489,87 @@ mod imp {
                     "—, —".to_string()
                 };
                 self.cursor_position_label.set_label(&text);
+            }
+        }
+
+        fn save_window_geometry(&self) {
+            if let Some(settings) = self.settings.get() {
+                let obj = self.obj();
+                let (width, height) = obj.default_size();
+                let _ = settings.set_int("window-width", width);
+                let _ = settings.set_int("window-height", height);
+                let _ = settings.set_boolean("is-maximized", obj.is_maximized());
+            }
+        }
+
+        fn show_toast(&self, message: &str) {
+            self.toast_overlay.add_toast(adw::Toast::new(message));
+        }
+
+        /// Shown from `close_request` whenever the document has unsaved
+        /// changes (`Document::modified`, already correctly tracked by
+        /// every edit/undo/redo and cleared on save - see its docs) -
+        /// gated on that flag rather than a raw history-length check so it
+        /// also resets correctly after a save and after every edit,
+        /// not just the first one.
+        fn prompt_save_before_close(&self) {
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Save changes before closing?"))
+                .body(gettext("If you don't save, your changes will be lost."))
+                .close_response("cancel")
+                .default_response("save")
+                .build();
+            dialog.add_response("cancel", &gettext("Cancel"));
+            dialog.add_response("discard", &gettext("Discard"));
+            dialog.add_response("save", &gettext("Save"));
+            dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+            dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+
+            let weak = self.obj().downgrade();
+            dialog.connect_response(None, move |_, response| {
+                let Some(window) = weak.upgrade() else { return };
+                let imp = window.imp();
+                match response {
+                    "discard" => {
+                        imp.save_window_geometry();
+                        window.destroy();
+                    }
+                    "save" => {
+                        // `write_native` (reached either directly or via
+                        // the save-as dialog's callback) calls
+                        // `after_save_attempt` once it's actually done,
+                        // which checks this flag and closes the window
+                        // then - not here, since saving to a brand new
+                        // path is asynchronous.
+                        imp.pending_close.set(true);
+                        imp.save_document(false);
+                    }
+                    _ => {}
+                }
+            });
+            dialog.present(Some(&self.obj().clone()));
+        }
+
+        /// Finishes the "Save" response from `prompt_save_before_close`,
+        /// once a save attempt (sync or async) has actually completed -
+        /// closes the window only if it succeeded (`Document::modified`
+        /// back to `false`), so a failed or cancelled save leaves the
+        /// window open with its prompt already dismissed rather than
+        /// silently discarding unsaved work.
+        fn after_save_attempt(&self) {
+            if !self.pending_close.get() {
+                return;
+            }
+            self.pending_close.set(false);
+            let modified = self
+                .document
+                .borrow()
+                .as_ref()
+                .map(|d| d.borrow().modified)
+                .unwrap_or(false);
+            if !modified {
+                self.save_window_geometry();
+                self.obj().destroy();
             }
         }
 
@@ -526,11 +750,18 @@ mod imp {
                 row.set_margin_top(4);
                 row.set_margin_bottom(4);
 
-                let thumbnail = gtk::Picture::for_paintable(&layer_thumbnail_texture(layer, THUMBNAIL_SIZE));
+                let (texture, thumb_w, thumb_h) = layer_thumbnail_texture(layer, THUMBNAIL_SIZE);
+                let thumbnail = gtk::Picture::for_paintable(&texture);
                 thumbnail.set_content_fit(gtk::ContentFit::Contain);
-                thumbnail.set_size_request(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+                thumbnail.set_size_request(thumb_w, thumb_h);
                 thumbnail.set_can_shrink(true);
-                row.append(&thumbnail);
+                thumbnail.set_halign(gtk::Align::Center);
+                let thumb_frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                thumb_frame.set_size_request(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
+                thumb_frame.set_halign(gtk::Align::Start);
+                thumb_frame.set_valign(gtk::Align::Center);
+                thumb_frame.append(&thumbnail);
+                row.append(&thumb_frame);
 
                 let visible_check = gtk::CheckButton::new();
                 visible_check.set_active(layer.visible);
@@ -814,6 +1045,7 @@ mod imp {
                 base_layer_index,
                 temp_layer_index,
                 base_before,
+                label: "Paste",
             }));
 
             self.canvas_view.invalidate();
@@ -830,6 +1062,11 @@ mod imp {
         /// this just composites the temp layer's current state like any
         /// normal layer merge-down.
         fn commit_pending_paste(&self) {
+            self.pending_text.take();
+            self.set_text_editing_actions_enabled(true);
+            if let Some(state) = self.editor_state.borrow().as_ref() {
+                state.set_text_cursor_active(false);
+            }
             let Some(pending) = self.pending_paste.take() else {
                 return;
             };
@@ -850,7 +1087,7 @@ mod imp {
             doc.selection = None;
             doc.mark_dirty();
 
-            let command = LayerSnapshotCommand::new(pending.base_layer_index, pending.base_before, after, "Paste")
+            let command = LayerSnapshotCommand::new(pending.base_layer_index, pending.base_before, after, pending.label)
                 .with_selection(None, selection_after.as_ref());
             doc.push_command(Box::new(command));
 
@@ -865,6 +1102,11 @@ mod imp {
         /// while a paste hasn't landed yet, since "undo the paste" should
         /// mean "as if it never happened", not "commit it, then undo that".
         fn cancel_pending_paste(&self) {
+            self.pending_text.take();
+            self.set_text_editing_actions_enabled(true);
+            if let Some(state) = self.editor_state.borrow().as_ref() {
+                state.set_text_cursor_active(false);
+            }
             let Some(pending) = self.pending_paste.take() else {
                 return;
             };
@@ -883,11 +1125,213 @@ mod imp {
             self.refresh_layers_panel();
         }
 
-        /// A single always-visible options row for now (brush size +
-        /// anti-aliasing) rather than the full per-tool-swappable Stack the
-        /// architecture plan sketches for the tool-options bar - the right
-        /// shape to grow into once more tools have genuinely distinct
-        /// options worth swapping between.
+        /// Begins an on-canvas text edit anchored at `doc_pos`. The typed
+        /// text lives on its own floating temporary layer (the same
+        /// mechanism `paste_surface_at` uses: the base layer underneath is
+        /// never touched until you commit) and is *live-previewed* on the
+        /// actual canvas on every keystroke and font change, driven
+        /// directly by raw key events on the canvas itself (`handle_text_key`)
+        /// rather than a separate floating popover/text-entry widget - what
+        /// you see while typing is exactly what you'll get, drawn right
+        /// where you clicked. Reimplementing full text-editing affordances
+        /// (IME composition, click-to-position cursor, text selection) from
+        /// scratch is out of scope; this is append/backspace-at-the-end
+        /// only, which covers the common case of typing a short label.
+        fn begin_text_editing(&self, doc_pos: crate::model::DocPoint) {
+            // Let go of anything already floating (a previous paste/text)
+            // before starting a new one.
+            self.commit_pending_paste();
+
+            let Some(document) = self.document.borrow().clone() else {
+                return;
+            };
+            let (base_layer_index, temp_layer_index, base_before) = {
+                let mut doc = document.borrow_mut();
+                let base_layer_index = doc.active_layer;
+                let base_before = doc.layers[base_layer_index].snapshot_surface();
+                let temp_layer = Layer::new_transparent(gettext("Text Layer"), doc.width, doc.height);
+                let temp_layer_index = base_layer_index + 1;
+                doc.layers.insert(temp_layer_index, temp_layer);
+                doc.active_layer = temp_layer_index;
+                doc.mark_dirty();
+                (base_layer_index, temp_layer_index, base_before)
+            };
+            self.pending_paste.replace(Some(PendingPaste {
+                base_layer_index,
+                temp_layer_index,
+                base_before,
+                label: "Text",
+            }));
+            self.pending_text.replace(Some(PendingText {
+                doc_pos,
+                buffer: String::new(),
+            }));
+            self.refresh_layers_panel();
+            self.canvas_view.invalidate();
+            self.canvas_view.grab_focus();
+            // Single-key accelerators (tool shortcuts, X for swap-colors,
+            // Delete for delete-selection, ...) would otherwise fire
+            // *instead of* typing the corresponding character, since
+            // `Gtk.Application`'s accelerators are global-scope by design
+            // (they work regardless of what has keyboard focus) - disabling
+            // the underlying actions while a text edit is in progress is
+            // the correct way to suppress that, not fighting event
+            // propagation from `handle_text_key`.
+            self.set_text_editing_actions_enabled(false);
+            // Draws the caret immediately at the click position, before any
+            // typing happens.
+            self.refresh_text_preview();
+        }
+
+        /// Disables (or re-enables) the actions bound to single, unmodified
+        /// keys that would otherwise collide with typing into an in-progress
+        /// text edit - see `begin_text_editing`'s docs for why disabling the
+        /// action, not just trying to consume the key event first, is the
+        /// reliable fix.
+        fn set_text_editing_actions_enabled(&self, enabled: bool) {
+            let obj = self.obj();
+            for name in ["active-tool", "swap-colors", "delete-selection", "select-all", "deselect"] {
+                if let Some(action) = obj.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                    action.set_enabled(enabled);
+                }
+            }
+        }
+
+        /// Routes a key press into the in-progress text edit, if any -
+        /// wired to an `EventControllerKey` on the canvas widget. Returns
+        /// `Propagation::Proceed` whenever there's nothing to edit or the
+        /// key isn't one this handles (including anything held with
+        /// Control/Alt, so e.g. Ctrl+Z still reaches `win.undo` instead of
+        /// being swallowed as a literal 'z'), so normal accelerators and
+        /// tool shortcuts keep working outside of an active text edit.
+        fn handle_text_key(&self, keyval: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+            if self.pending_text.borrow().is_none() {
+                return glib::Propagation::Proceed;
+            }
+            if modifiers.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            match keyval {
+                gdk::Key::Escape => {
+                    self.cancel_pending_paste();
+                    return glib::Propagation::Stop;
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter => {
+                    if let Some(pending) = self.pending_text.borrow_mut().as_mut() {
+                        pending.buffer.push('\n');
+                    }
+                }
+                gdk::Key::BackSpace => {
+                    if let Some(pending) = self.pending_text.borrow_mut().as_mut() {
+                        pending.buffer.pop();
+                    }
+                }
+                _ => match keyval.to_unicode() {
+                    Some(ch) if !ch.is_control() => {
+                        if let Some(pending) = self.pending_text.borrow_mut().as_mut() {
+                            pending.buffer.push(ch);
+                        }
+                    }
+                    _ => return glib::Propagation::Proceed,
+                },
+            }
+            self.refresh_text_preview();
+            glib::Propagation::Stop
+        }
+
+        /// Re-renders the in-progress text edit's floating layer from
+        /// `pending_text`'s current buffer and `text_font_button`'s current
+        /// font - called after every key handled by `handle_text_key` and
+        /// on every font change.
+        fn refresh_text_preview(&self) {
+            let Some((doc_pos, text)) = self
+                .pending_text
+                .borrow()
+                .as_ref()
+                .map(|p| (p.doc_pos, p.buffer.clone()))
+            else {
+                return;
+            };
+            let font_desc = self.text_font_button.font_desc();
+            self.update_text_preview(doc_pos, &text, font_desc.as_ref());
+        }
+
+        /// Lets go of an in-progress text edit when the canvas loses
+        /// keyboard focus (e.g. clicking a panel button rather than the
+        /// canvas itself) - committing if anything was typed, discarding
+        /// the empty floating layer otherwise. Mirrors what used to be the
+        /// popover's `connect_closed` handler.
+        fn finish_text_editing(&self) {
+            let Some(pending) = self.pending_text.take() else {
+                return;
+            };
+            if pending.buffer.trim().is_empty() {
+                self.cancel_pending_paste();
+            } else {
+                self.commit_pending_paste();
+            }
+        }
+
+        /// Re-renders the current in-progress text onto the floating text
+        /// layer (clearing it first) so the canvas always shows exactly
+        /// what's in the entry, in the currently-selected font - called on
+        /// every keystroke and font change, not just once at the end.
+        /// Multi-line via a plain per-line loop using cairo's toy font API
+        /// (matching `ruler/view.rs`'s existing use of it) rather than a
+        /// full `pangocairo` layout engine, so no word-wrap/justification.
+        fn update_text_preview(&self, doc_pos: crate::model::DocPoint, text: &str, font_desc: Option<&gtk::pango::FontDescription>) {
+            let Some(pending_layer_index) = self.pending_paste.borrow().as_ref().map(|p| p.temp_layer_index) else {
+                return;
+            };
+            let Some(document) = self.document.borrow().clone() else {
+                return;
+            };
+            let Some(state) = self.editor_state.borrow().clone() else {
+                return;
+            };
+            let mut doc = document.borrow_mut();
+            if pending_layer_index >= doc.layers.len() {
+                return;
+            }
+
+            let (family, size, slant, weight) = describe_font(font_desc);
+            {
+                let layer = &mut doc.layers[pending_layer_index];
+                let cr = cairo::Context::new(&layer.surface).expect("create cairo context");
+                cr.set_operator(cairo::Operator::Clear);
+                cr.paint().ok();
+
+                cr.set_operator(cairo::Operator::Over);
+                let (r, g, b, a) = state.primary_color().to_rgba_f64();
+                cr.set_source_rgba(r, g, b, a);
+                cr.select_font_face(&family, slant, weight);
+                cr.set_font_size(size);
+
+                let lines: Vec<&str> = text.split('\n').collect();
+                let mut last_baseline_y = doc_pos.y + size * 1.2;
+                let mut last_advance = 0.0;
+                for (i, line) in lines.iter().enumerate() {
+                    let baseline_y = doc_pos.y + size * 1.2 * (i as f64 + 1.0);
+                    cr.move_to(doc_pos.x, baseline_y);
+                    cr.show_text(line).ok();
+                    last_baseline_y = baseline_y;
+                    last_advance = cr.text_extents(line).map(|e| e.x_advance()).unwrap_or(0.0);
+                }
+
+                // Caret position: right after the last line's text, spanning
+                // from the font's cap-height above the baseline down to the
+                // baseline itself - ephemeral (`EditorState`, not the layer's
+                // own pixels), see `text_cursor_active`'s docs.
+                state.set_text_cursor_active(true);
+                state.set_text_cursor_x(doc_pos.x + last_advance);
+                state.set_text_cursor_top(last_baseline_y - size);
+                state.set_text_cursor_bottom(last_baseline_y);
+            }
+            doc.mark_dirty();
+            drop(doc);
+            self.canvas_view.invalidate();
+        }
+
         fn setup_tool_options(&self, editor_state: &EditorState) {
             self.brush_size_scale.set_value(editor_state.brush_size());
             self.brush_size_label
@@ -936,21 +1380,45 @@ mod imp {
                 });
             }
 
+            self.text_font_button
+                .set_font_desc(&gtk::pango::FontDescription::from_string("Sans 24"));
+            {
+                let weak = self.obj().downgrade();
+                self.text_font_button.connect_font_desc_notify(move |_| {
+                    let Some(window) = weak.upgrade() else { return };
+                    // Changing the font mid-edit should re-render
+                    // immediately in the new font; a no-op if nothing's
+                    // currently being edited.
+                    window.imp().refresh_text_preview();
+                });
+            }
+
             // Contextual: only the tools that actually use these options
             // show them, matching Paint.NET's tool-options bar swapping
             // content per active tool rather than showing everything always.
             {
+                let brush_options = self.brush_options.clone();
                 let wand_separator = self.magic_wand_separator.clone();
                 let wand_options = self.magic_wand_options.clone();
                 let move_separator = self.move_separator.clone();
                 let move_options = self.move_options.clone();
+                let text_separator = self.text_separator.clone();
+                let text_options = self.text_options.clone();
                 let update_visibility = move |state: &EditorState| {
-                    let is_wand = state.active_tool() == crate::tools::ToolKind::MagicWand.action_target();
-                    let is_move = state.active_tool() == crate::tools::ToolKind::Move.action_target();
+                    let target = state.active_tool();
+                    let is_brush = target == crate::tools::ToolKind::Paintbrush.action_target()
+                        || target == crate::tools::ToolKind::Pencil.action_target()
+                        || target == crate::tools::ToolKind::Eraser.action_target();
+                    let is_wand = target == crate::tools::ToolKind::MagicWand.action_target();
+                    let is_move = target == crate::tools::ToolKind::Move.action_target();
+                    let is_text = target == crate::tools::ToolKind::Text.action_target();
+                    brush_options.set_visible(is_brush);
                     wand_separator.set_visible(is_wand);
                     wand_options.set_visible(is_wand);
                     move_separator.set_visible(is_move);
                     move_options.set_visible(is_move);
+                    text_separator.set_visible(is_text);
+                    text_options.set_visible(is_text);
                 };
                 update_visibility(editor_state);
                 let state = editor_state.clone();
@@ -1068,6 +1536,9 @@ mod imp {
             // extra history step and momentarily merge pixels that should
             // never have touched the base layer).
             if self.pending_paste.borrow().is_some() {
+                // `cancel_pending_paste` also clears `pending_text`, so a
+                // text edit cancelled via Undo doesn't leave a stale buffer
+                // for the next click to accidentally resume.
                 self.cancel_pending_paste();
                 return;
             }
@@ -1086,9 +1557,6 @@ mod imp {
             self.refresh_history_panel();
         }
 
-        /// Flat-PNG placeholder persistence: lossy for multi-layer documents,
-        /// but keeps the app testable/usable ahead of Phase 4's real
-        /// multi-layer native format.
         fn setup_document_actions(&self) {
             let obj = self.obj();
 
@@ -1104,8 +1572,11 @@ mod imp {
             let action_save_as = gio::ActionEntry::builder("save-as")
                 .activate(|window: &super::BrushWindow, _, _| window.imp().save_document(true))
                 .build();
+            let action_export = gio::ActionEntry::builder("export")
+                .activate(|window: &super::BrushWindow, _, _| window.imp().show_export_dialog())
+                .build();
 
-            obj.add_action_entries([action_new, action_open, action_save, action_save_as]);
+            obj.add_action_entries([action_new, action_open, action_save, action_save_as, action_export]);
         }
 
         /// Opens a brand new window for the new document, rather than
@@ -1119,24 +1590,37 @@ mod imp {
             window.present();
         }
 
-        fn png_file_filter(&self) -> gtk::FileFilter {
+        fn brush_file_filter(&self) -> gtk::FileFilter {
             let filter = gtk::FileFilter::new();
-            filter.add_mime_type("image/png");
-            filter.add_suffix("png");
-            filter.set_name(Some(&gettext("PNG images")));
+            filter.add_suffix("brush");
+            filter.set_name(Some(&gettext("Brush Project")));
+            filter
+        }
+
+        /// For *importing* a flattened image as a new document's single
+        /// background layer - not the round-trip project format (that's
+        /// `brush_file_filter`/`io::native`). Anything `gdk_pixbuf` can
+        /// decode works, not just PNG.
+        fn image_file_filter(&self) -> gtk::FileFilter {
+            let filter = gtk::FileFilter::new();
+            for pattern in ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tiff", "*.gif", "*.webp"] {
+                filter.add_pattern(pattern);
+            }
+            filter.set_name(Some(&gettext("Images")));
             filter
         }
 
         /// Opens the chosen file into a brand new window, rather than
         /// replacing this window's document in place, so multiple
-        /// documents can be open (and worked on) at once.
+        /// documents can be open (and worked on) at once. Accepts either a
+        /// `.brush` project (full layer fidelity) or a plain image
+        /// (imported as a single flattened background layer).
         fn open_document(&self) {
-            let dialog = gtk::FileDialog::builder()
-                .title(gettext("Open Image"))
-                .build();
+            let dialog = gtk::FileDialog::builder().title(gettext("Open")).build();
 
             let filters = gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&self.png_file_filter());
+            filters.append(&self.brush_file_filter());
+            filters.append(&self.image_file_filter());
             dialog.set_filters(Some(&filters));
 
             let window = self.obj().clone();
@@ -1148,23 +1632,27 @@ mod imp {
                 let Some(path) = file.path() else { return };
                 let new_window = super::BrushWindow::new(&app);
                 new_window.present();
-                new_window.imp().load_document_from_png(&path);
+                new_window.imp().load_document_from_path(&path);
             });
         }
 
-        fn load_document_from_png(&self, path: &Path) {
-            let Ok(mut file) = std::fs::File::open(path) else {
-                return;
+        fn load_document_from_path(&self, path: &Path) {
+            let is_native = path
+                .extension()
+                .map(|ext| ext.eq_ignore_ascii_case("brush"))
+                .unwrap_or(false);
+            let result = if is_native {
+                crate::io::native::load(path)
+            } else {
+                load_flattened_image(path)
             };
-            let Ok(surface) = cairo::ImageSurface::create_from_png(&mut file) else {
-                return;
+            let document = match result {
+                Ok(document) => document,
+                Err(e) => {
+                    self.show_toast(&format!("{}: {}", gettext("Couldn't open file"), e));
+                    return;
+                }
             };
-            let width = surface.width();
-            let height = surface.height();
-            let layer = Layer::from_surface(gettext("Background"), surface);
-
-            let mut document = Document::from_layers(width, height, vec![layer]);
-            document.file_path = Some(path.to_path_buf());
             let document = Rc::new(RefCell::new(document));
 
             self.canvas_view.set_document(document.clone());
@@ -1174,6 +1662,9 @@ mod imp {
             self.refresh_layers_panel();
         }
 
+        /// Saves the full project (every layer, losslessly) to the native
+        /// `.brush` format - see `io::native`'s docs. For a flattened
+        /// raster/SVG copy to share elsewhere, see `show_export_dialog`.
         fn save_document(&self, force_dialog: bool) {
             let existing_path = self
                 .document
@@ -1183,18 +1674,185 @@ mod imp {
 
             if !force_dialog {
                 if let Some(path) = existing_path {
-                    self.write_document_to_png(&path);
+                    self.write_native(&path);
                     return;
                 }
             }
 
             let dialog = gtk::FileDialog::builder()
-                .title(gettext("Save Image"))
-                .initial_name("untitled.png")
+                .title(gettext("Save Project"))
+                .initial_name("untitled.brush")
                 .build();
 
             let filters = gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&self.png_file_filter());
+            filters.append(&self.brush_file_filter());
+            dialog.set_filters(Some(&filters));
+
+            let window = self.obj().clone();
+            let callback_window = window.clone();
+            dialog.save(Some(&window), gio::Cancellable::NONE, move |result| {
+                let imp = callback_window.imp();
+                let Ok(file) = result else {
+                    // Cancelling Save-As from the unsaved-changes prompt
+                    // must not leave `pending_close` stuck set - that would
+                    // silently destroy the window on some unrelated future
+                    // successful save.
+                    imp.pending_close.set(false);
+                    return;
+                };
+                let Some(path) = file.path() else {
+                    imp.pending_close.set(false);
+                    return;
+                };
+                imp.write_native(&path);
+            });
+        }
+
+        fn write_native(&self, path: &Path) {
+            let Some(document) = self.document.borrow().clone() else {
+                self.pending_close.set(false);
+                return;
+            };
+            let mut doc = document.borrow_mut();
+            let result = crate::io::native::save(&doc, path);
+            if result.is_ok() {
+                doc.file_path = Some(path.to_path_buf());
+                doc.modified = false;
+            }
+            drop(doc);
+
+            match &result {
+                Ok(()) => self.show_toast(&gettext("Project saved")),
+                Err(e) => self.show_toast(&format!("{}: {}", gettext("Couldn't save"), e)),
+            }
+            self.after_save_attempt();
+        }
+
+        /// Builds and shows the export dialog: format (PNG/JPEG/BMP/TIFF/
+        /// SVG), scale percentage, and (JPEG only) a quality slider - see
+        /// `io::export`'s docs. Confirming opens a save-file dialog for the
+        /// destination path, then actually exports.
+        fn show_export_dialog(&self) {
+            let dialog = adw::Dialog::builder()
+                .title(gettext("Export Image"))
+                .content_width(380)
+                .build();
+
+            let toolbar_view = adw::ToolbarView::new();
+            toolbar_view.add_top_bar(&adw::HeaderBar::new());
+
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+            content.set_margin_top(6);
+            content.set_margin_bottom(18);
+            content.set_margin_start(18);
+            content.set_margin_end(18);
+
+            let format_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            format_row.append(
+                &gtk::Label::builder()
+                    .label(gettext("Format"))
+                    .halign(gtk::Align::Start)
+                    .hexpand(true)
+                    .build(),
+            );
+            let format_labels: Vec<&str> = crate::io::export::ExportFormat::ALL.iter().map(|f| f.label()).collect();
+            let format_dropdown = gtk::DropDown::from_strings(&format_labels);
+            format_row.append(&format_dropdown);
+            content.append(&format_row);
+
+            let scale_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            scale_row.append(
+                &gtk::Label::builder()
+                    .label(gettext("Scale"))
+                    .halign(gtk::Align::Start)
+                    .hexpand(true)
+                    .build(),
+            );
+            let scale_adjustment = gtk::Adjustment::new(100.0, 1.0, 400.0, 1.0, 10.0, 0.0);
+            let scale_spin = gtk::SpinButton::new(Some(&scale_adjustment), 1.0, 0);
+            scale_spin.set_width_chars(5);
+            scale_row.append(&scale_spin);
+            scale_row.append(&gtk::Label::new(Some("%")));
+            content.append(&scale_row);
+
+            let quality_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            quality_row.set_visible(false);
+            quality_row.append(
+                &gtk::Label::builder()
+                    .label(gettext("Quality"))
+                    .halign(gtk::Align::Start)
+                    .hexpand(true)
+                    .build(),
+            );
+            let quality_adjustment = gtk::Adjustment::new(90.0, 1.0, 100.0, 1.0, 5.0, 0.0);
+            let quality_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&quality_adjustment));
+            quality_scale.set_width_request(140);
+            quality_scale.set_round_digits(0);
+            let quality_label = gtk::Label::new(Some("90"));
+            quality_label.set_width_chars(4);
+            quality_row.append(&quality_scale);
+            quality_row.append(&quality_label);
+            content.append(&quality_row);
+
+            {
+                let quality_row = quality_row.clone();
+                format_dropdown.connect_selected_notify(move |dropdown| {
+                    let index = dropdown.selected() as usize;
+                    let supports_quality = crate::io::export::ExportFormat::ALL
+                        .get(index)
+                        .map(|f| f.supports_quality())
+                        .unwrap_or(false);
+                    quality_row.set_visible(supports_quality);
+                });
+            }
+            {
+                let quality_label = quality_label.clone();
+                quality_scale.connect_value_changed(move |scale| {
+                    quality_label.set_label(&format!("{}", scale.value().round() as i64));
+                });
+            }
+
+            let export_button = gtk::Button::builder()
+                .label(gettext("Export…"))
+                .css_classes(["suggested-action"])
+                .halign(gtk::Align::End)
+                .build();
+            content.append(&export_button);
+
+            toolbar_view.set_content(Some(&content));
+            dialog.set_child(Some(&toolbar_view));
+
+            {
+                let weak = self.obj().downgrade();
+                let dialog_weak = dialog.downgrade();
+                export_button.connect_clicked(move |_| {
+                    let Some(window) = weak.upgrade() else { return };
+                    let Some(dialog) = dialog_weak.upgrade() else { return };
+                    let index = format_dropdown.selected() as usize;
+                    let Some(&format) = crate::io::export::ExportFormat::ALL.get(index) else {
+                        return;
+                    };
+                    let scale_percent = scale_spin.value();
+                    let jpeg_quality = quality_adjustment.value().round() as u32;
+                    dialog.close();
+                    window.imp().run_export_file_dialog(format, scale_percent, jpeg_quality);
+                });
+            }
+
+            dialog.present(Some(&self.obj().clone()));
+        }
+
+        fn run_export_file_dialog(&self, format: crate::io::export::ExportFormat, scale_percent: f64, jpeg_quality: u32) {
+            let dialog = gtk::FileDialog::builder()
+                .title(gettext("Export Image"))
+                .initial_name(format!("untitled.{}", format.extension()))
+                .build();
+
+            let filter = gtk::FileFilter::new();
+            filter.add_suffix(format.extension());
+            filter.set_name(Some(format.label()));
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
             dialog.set_filters(Some(&filters));
 
             let window = self.obj().clone();
@@ -1202,22 +1860,21 @@ mod imp {
             dialog.save(Some(&window), gio::Cancellable::NONE, move |result| {
                 let Ok(file) = result else { return };
                 let Some(path) = file.path() else { return };
-                callback_window.imp().write_document_to_png(&path);
+                callback_window.imp().do_export(&path, format, scale_percent, jpeg_quality);
             });
         }
 
-        fn write_document_to_png(&self, path: &Path) {
+        fn do_export(&self, path: &Path, format: crate::io::export::ExportFormat, scale_percent: f64, jpeg_quality: u32) {
             let Some(document) = self.document.borrow().clone() else {
                 return;
             };
-            let mut document = document.borrow_mut();
+            let mut doc = document.borrow_mut();
+            let result = crate::io::export::export(doc.composited_surface(), path, format, scale_percent, jpeg_quality);
+            drop(doc);
 
-            let Ok(mut file) = std::fs::File::create(path) else {
-                return;
-            };
-            if document.composited_surface().write_to_png(&mut file).is_ok() {
-                document.file_path = Some(path.to_path_buf());
-                document.modified = false;
+            match result {
+                Ok(()) => self.show_toast(&gettext("Exported")),
+                Err(e) => self.show_toast(&format!("{}: {}", gettext("Export failed"), e)),
             }
         }
     }

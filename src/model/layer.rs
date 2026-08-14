@@ -8,7 +8,7 @@ use super::color::Bgra;
 /// mapping is close but not exact for a couple of Paint.NET's modes (see
 /// `From<BlendMode> for cairo::Operator` below) and should be revisited once
 /// real multi-layer compositing lands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum BlendMode {
     #[default]
     Normal,

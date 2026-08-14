@@ -41,6 +41,7 @@ pub const ACCELS: &[(&str, &[&str])] = &[
     ("win.active-tool::select-lasso", &["L"]),
     ("win.active-tool::magic-wand", &["W"]),
     ("win.active-tool::move", &["M"]),
+    ("win.active-tool::text", &["T"]),
     ("win.swap-colors", &["X"]),
     ("win.select-all", &["<Control>a"]),
     ("win.deselect", &["<Control><Shift>a", "Escape"]),

@@ -85,6 +85,19 @@ mod imp {
         /// Whether Ctrl is currently held during a canvas drag
         #[property(get, set)]
         pub ctrl_held: Cell<bool>,
+        /// Whether a Text-tool edit is in progress - gates drawing the
+        /// blinking text-insertion caret in `canvas::view`. Kept as
+        /// ephemeral render-only state here (like `move_preview_*`) rather
+        /// than baked into the floating layer's pixels, since the caret
+        /// itself must never end up part of the committed text.
+        #[property(get, set)]
+        pub text_cursor_active: Cell<bool>,
+        #[property(get, set)]
+        pub text_cursor_x: Cell<f64>,
+        #[property(get, set)]
+        pub text_cursor_top: Cell<f64>,
+        #[property(get, set)]
+        pub text_cursor_bottom: Cell<f64>,
     }
 
     impl Default for EditorState {
@@ -111,6 +124,10 @@ mod imp {
                 move_preview_h: Cell::new(0.0),
                 move_preview_rotation: Cell::new(0.0),
                 ctrl_held: Cell::new(false),
+                text_cursor_active: Cell::new(false),
+                text_cursor_x: Cell::new(0.0),
+                text_cursor_top: Cell::new(0.0),
+                text_cursor_bottom: Cell::new(0.0),
             }
         }
     }

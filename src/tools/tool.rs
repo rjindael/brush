@@ -12,6 +12,7 @@ use super::paintbrush::PaintbrushTool;
 use super::pencil::PencilTool;
 use super::select_lasso::SelectLassoTool;
 use super::select_rect::SelectRectTool;
+use super::text::TextTool;
 
 /// A pointer-driven editing tool. Implementations never touch GTK event
 /// controllers directly. `BrushCanvasView` is the single input funnel that
@@ -34,6 +35,7 @@ pub enum ToolKind {
     SelectLasso,
     MagicWand,
     Move,
+    Text,
 }
 
 impl ToolKind {
@@ -47,6 +49,7 @@ impl ToolKind {
         ToolKind::SelectLasso,
         ToolKind::MagicWand,
         ToolKind::Move,
+        ToolKind::Text,
     ];
 
     /// The `win.active-tool` action-target / `EditorState.active-tool` value.
@@ -61,6 +64,7 @@ impl ToolKind {
             ToolKind::SelectLasso => "select-lasso",
             ToolKind::MagicWand => "magic-wand",
             ToolKind::Move => "move",
+            ToolKind::Text => "text",
         }
     }
 
@@ -75,6 +79,7 @@ impl ToolKind {
             "select-lasso" => Some(ToolKind::SelectLasso),
             "magic-wand" => Some(ToolKind::MagicWand),
             "move" => Some(ToolKind::Move),
+            "text" => Some(ToolKind::Text),
             _ => None,
         }
     }
@@ -90,6 +95,7 @@ impl ToolKind {
             ToolKind::SelectLasso => "Lasso Select",
             ToolKind::MagicWand => "Magic Wand",
             ToolKind::Move => "Move Selection",
+            ToolKind::Text => "Text",
         }
     }
 
@@ -104,6 +110,7 @@ impl ToolKind {
             ToolKind::SelectLasso => "cage-symbolic",
             ToolKind::MagicWand => "magic-wand-symbolic",
             ToolKind::Move => "select-symbolic",
+            ToolKind::Text => "insert-text-symbolic",
         }
     }
 
@@ -119,6 +126,7 @@ impl ToolKind {
             ToolKind::Eyedropper => "crosshair",
             ToolKind::SelectRect | ToolKind::SelectLasso | ToolKind::MagicWand => "crosshair",
             ToolKind::Move => "default",
+            ToolKind::Text => "text",
         }
     }
 
@@ -133,6 +141,7 @@ impl ToolKind {
             ToolKind::SelectLasso => Box::new(SelectLassoTool::default()),
             ToolKind::MagicWand => Box::new(MagicWandTool),
             ToolKind::Move => Box::new(MoveTool::default()),
+            ToolKind::Text => Box::new(TextTool),
         }
     }
 }

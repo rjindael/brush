@@ -12,6 +12,7 @@ mod paintbrush;
 mod pencil;
 mod select_lasso;
 mod select_rect;
+mod text;
 mod tool;
 
 pub use clipboard::{clear_masked, extract_cropped, from_texture, to_texture, ClipboardImage};

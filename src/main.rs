@@ -24,6 +24,7 @@ mod config;
 mod editor_state;
 mod history;
 mod hud;
+mod io;
 mod keybindings;
 mod model;
 mod ruler;

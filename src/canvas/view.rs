@@ -31,6 +31,9 @@ mod imp {
         /// Advanced on a timer to animate the marching-ants selection
         /// outline's dash offset.
         pub dash_phase: Cell<f64>,
+        /// Toggled on the same timer as `dash_phase` (at a slower rate) to
+        /// blink the Text tool's insertion caret; see `EditorState::text_cursor_active`.
+        pub text_cursor_blink: Cell<bool>,
         /// Fired after every tool-driven document edit (paint stroke,
         /// selection change, move/resize) - lets `BrushWindow` keep the
         /// history panel in sync without the canvas needing to know
@@ -41,6 +44,11 @@ mod imp {
         /// non-empty result, so `BrushWindow` can auto-switch to the Move
         /// tool - matches Paint.NET's flow of select-then-immediately-drag.
         pub on_selection_ready: RefCell<Option<Box<dyn Fn()>>>,
+        /// Fired on a Text-tool click - `TextTool` itself is a no-op (it
+        /// has no way to drive a text edit on its own), so `BrushWindow`
+        /// begins an on-canvas text edit in response, anchored at the
+        /// clicked document position.
+        pub on_text_requested: RefCell<Option<Box<dyn Fn(crate::model::DocPoint)>>>,
 
         #[property(override_interface = gtk::Scrollable, get, set, nullable)]
         pub hadjustment: RefCell<Option<gtk::Adjustment>>,
@@ -60,8 +68,10 @@ mod imp {
                 active_tool: RefCell::new(ToolKind::Paintbrush.build()),
                 last_pointer: Cell::new((0.0, 0.0)),
                 dash_phase: Cell::new(0.0),
+                text_cursor_blink: Cell::new(true),
                 on_document_edited: RefCell::new(None),
                 on_selection_ready: RefCell::new(None),
+                on_text_requested: RefCell::new(None),
                 hadjustment: RefCell::new(None),
                 vadjustment: RefCell::new(None),
                 hscroll_policy: Cell::new(gtk::ScrollablePolicy::Minimum),
@@ -86,6 +96,10 @@ mod imp {
             let obj = self.obj();
             obj.set_hexpand(true);
             obj.set_vexpand(true);
+            // Needed so `grab_focus()` (called when a Text-tool edit
+            // begins) actually routes subsequent key events to this
+            // widget's own `EventControllerKey`, added by `BrushWindow`.
+            obj.set_focusable(true);
 
             obj.connect_notify_local(Some("hadjustment"), |obj, _| {
                 obj.imp().connect_adjustment(obj.imp().hadjustment.borrow().clone());
@@ -101,11 +115,13 @@ mod imp {
 
             self.setup_controllers();
 
-            // Drives the marching-ants dash animation. Coarse interval
-            // (~8fps) and a cheap `selection.is_some()` check keep this
-            // essentially free when there's no selection, without needing
-            // to start/stop the timer as selections come and go.
+            // Drives the marching-ants dash animation and the Text tool's
+            // caret blink. Coarse interval (~8fps) and cheap "is there
+            // anything to animate" checks keep this essentially free when
+            // there's no selection/text edit, without needing to start/stop
+            // the timer as those come and go.
             let weak = obj.downgrade();
+            let blink_tick = Cell::new(0u32);
             glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
                 let Some(obj) = weak.upgrade() else {
                     return glib::ControlFlow::Break;
@@ -119,6 +135,24 @@ mod imp {
                     .unwrap_or(false);
                 if has_selection {
                     this.dash_phase.set(this.dash_phase.get() + 1.0);
+                }
+
+                let text_active = this.state.borrow().as_ref().map(|s| s.text_cursor_active()).unwrap_or(false);
+                let mut redraw = has_selection;
+                if text_active {
+                    // ~480ms per half-cycle, a conventional caret blink rate.
+                    let tick = blink_tick.get() + 1;
+                    blink_tick.set(tick);
+                    if tick % 4 == 0 {
+                        this.text_cursor_blink.set(!this.text_cursor_blink.get());
+                        redraw = true;
+                    }
+                } else {
+                    blink_tick.set(0);
+                    this.text_cursor_blink.set(true);
+                }
+
+                if redraw {
                     obj.queue_draw();
                 }
                 glib::ControlFlow::Continue
@@ -286,6 +320,23 @@ mod imp {
                     cr.set_source_rgb(1.0, 1.0, 1.0);
                     cr.set_line_width((1.0 / zoom.factor()).max(0.5));
                     cr.arc(state.cursor_x(), state.cursor_y(), radius, 0.0, std::f64::consts::TAU);
+                    cr.stroke().ok();
+                    cr.restore().ok();
+                }
+            }
+
+            // Text tool's insertion caret: a blinking vertical bar right
+            // after the last typed character, purely a render overlay (see
+            // `EditorState::text_cursor_active`'s docs for why this isn't
+            // baked into the floating text layer's own pixels).
+            if let Some(state) = self.state.borrow().as_ref() {
+                if state.text_cursor_active() && self.text_cursor_blink.get() {
+                    cr.save().ok();
+                    cr.set_operator(cairo::Operator::Difference);
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    cr.set_line_width((1.5 / zoom.factor()).max(0.5));
+                    cr.move_to(state.text_cursor_x(), state.text_cursor_top());
+                    cr.line_to(state.text_cursor_x(), state.text_cursor_bottom());
                     cr.stroke().ok();
                     cr.restore().ok();
                 }
@@ -772,6 +823,21 @@ mod imp {
 
         fn dispatch_pointer_down(&self, x: f64, y: f64) {
             self.dispatch(x, y, |tool, doc, state, pos| tool.on_pointer_down(doc, state, pos));
+
+            let is_text_tool = self
+                .state
+                .borrow()
+                .as_ref()
+                .map(|s| s.active_tool() == ToolKind::Text.action_target())
+                .unwrap_or(false);
+            if is_text_tool {
+                if let Some(callback) = self.on_text_requested.borrow().as_ref() {
+                    let zoom = self.zoom();
+                    let (scroll_x, scroll_y) = self.scroll_offset();
+                    let doc_point = viewport_to_doc(x, y, zoom, scroll_x, scroll_y);
+                    callback(doc_point);
+                }
+            }
         }
 
         fn dispatch_pointer_move(&self, x: f64, y: f64) {
@@ -896,6 +962,12 @@ impl BrushCanvasView {
     /// auto-switch to the Move tool.
     pub fn set_on_selection_ready(&self, f: impl Fn() + 'static) {
         self.imp().on_selection_ready.replace(Some(Box::new(f)));
+    }
+
+    /// Registers a callback fired on a Text-tool click - see
+    /// `on_text_requested`'s docs.
+    pub fn set_on_text_requested(&self, f: impl Fn(crate::model::DocPoint) + 'static) {
+        self.imp().on_text_requested.replace(Some(Box::new(f)));
     }
 }
 

@@ -6,7 +6,8 @@ template $BrushWindow : Adw.ApplicationWindow {
   default-width: 1280;
   default-height: 720;
 
-  content: Adw.ToolbarView {
+  content: Adw.ToastOverlay toast_overlay {
+    child: Adw.ToolbarView {
     [top]
     Adw.HeaderBar header_bar {
       [end]
@@ -27,40 +28,45 @@ template $BrushWindow : Adw.ApplicationWindow {
       margin-start: 8;
       margin-end: 8;
 
-      Label {
-        label: _("Brush Size");
-        styles ["dim-label", "caption"]
-      }
+      Box brush_options {
+        orientation: horizontal;
+        spacing: 8;
 
-      Scale brush_size_scale {
-        hexpand: false;
-        width-request: 140;
-        round-digits: 0;
-        adjustment: Adjustment brush_size_adjustment {
-          lower: 1;
-          upper: 100;
-          step-increment: 1;
-          page-increment: 5;
-          value: 12;
-        };
-      }
+        Label {
+          label: _("Brush Size");
+          styles ["dim-label", "caption"]
+        }
 
-      Label brush_size_label {
-        label: _("12px");
-        width-chars: 5;
-        styles ["dim-label", "caption"]
-      }
+        Scale brush_size_scale {
+          hexpand: false;
+          width-request: 140;
+          round-digits: 0;
+          adjustment: Adjustment brush_size_adjustment {
+            lower: 1;
+            upper: 100;
+            step-increment: 1;
+            page-increment: 5;
+            value: 12;
+          };
+        }
 
-      Separator {
-        orientation: vertical;
-        margin-start: 4;
-        margin-end: 4;
-      }
+        Label brush_size_label {
+          label: _("12px");
+          width-chars: 5;
+          styles ["dim-label", "caption"]
+        }
 
-      ToggleButton antialiasing_toggle {
-        icon-name: "blur-symbolic";
-        tooltip-text: _("Anti-aliasing");
-        active: true;
+        Separator {
+          orientation: vertical;
+          margin-start: 4;
+          margin-end: 4;
+        }
+
+        ToggleButton antialiasing_toggle {
+          icon-name: "blur-symbolic";
+          tooltip-text: _("Anti-aliasing");
+          active: true;
+        }
       }
 
       Separator magic_wand_separator {
@@ -122,6 +128,30 @@ template $BrushWindow : Adw.ApplicationWindow {
             strings [_("Nearest"), _("Bilinear"), _("Best")]
           };
           selected: 1;
+        }
+      }
+
+      Separator text_separator {
+        orientation: vertical;
+        margin-start: 4;
+        margin-end: 4;
+        visible: false;
+      }
+
+      Box text_options {
+        orientation: horizontal;
+        spacing: 8;
+        visible: false;
+
+        Label {
+          label: _("Font");
+          styles ["dim-label", "caption"]
+        }
+
+        FontDialogButton text_font_button {
+          dialog: FontDialog {
+            title: _("Choose Font");
+          };
         }
       }
 
@@ -335,6 +365,7 @@ template $BrushWindow : Adw.ApplicationWindow {
         };
       };
     };
+    };
   };
 }
 
@@ -358,6 +389,11 @@ menu primary_menu {
     item {
       label: _("Save _As…");
       action: "win.save-as";
+    }
+
+    item {
+      label: _("_Export…");
+      action: "win.export";
     }
   }
 
